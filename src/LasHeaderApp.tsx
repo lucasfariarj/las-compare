@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import type { ChangeEvent, DragEvent } from 'react'
+import type { LucideIcon } from 'lucide-react'
 import {
   Upload,
   FileText,
@@ -11,23 +13,76 @@ import {
   Eye,
 } from 'lucide-react'
 
-function extractLasHeader(content) {
+type HeaderEntry =
+  | { type: 'blank'; raw: string }
+  | { type: 'comment'; raw: string; comment: string }
+  | { type: 'text'; raw: string; value: string }
+  | {
+      type: 'entry'
+      raw: string
+      mnemonic: string
+      unit: string
+      value: string
+      description: string
+    }
+
+type HeaderSection = {
+  sectionTitle: string
+  sectionCode: string
+  sectionName: string
+  entries: HeaderEntry[]
+}
+
+type HeaderJson = {
+  extractedUntil?: string
+  sectionCount: number
+  sections: HeaderSection[]
+}
+
+type ComparableItem = {
+  sectionName: string
+  mnemonic: string
+  unit: string
+  value: string
+  description: string
+  display: string
+}
+
+type DifferenceItem = {
+  sectionName: string
+  mnemonic: string
+  firstValue: string
+  secondValue: string
+}
+
+type StatCardProps = {
+  icon: LucideIcon
+  label: string
+  value: string | number
+  hint?: string
+}
+
+function extractLasHeader(content: string): string {
   if (!content) return ''
 
   const normalized = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   const lines = normalized.split('\n')
-  const asciiIndex = lines.findIndex((line) => /^\s*~a(scii)?\b/i.test(line))
+  const asciiIndex = lines.findIndex((line: string) => /^\s*~a(scii)?\b/i.test(line))
   const headerLines = asciiIndex >= 0 ? lines.slice(0, asciiIndex) : lines
 
   return headerLines.join('\n').trimEnd()
 }
 
-function countHeaderLines(header) {
+function countHeaderLines(header: string): number {
   if (!header) return 0
   return header.split('\n').length
 }
 
-function downloadText(filename, content, type = 'text/plain;charset=utf-8') {
+function downloadText(
+  filename: string,
+  content: string,
+  type = 'text/plain;charset=utf-8',
+): void {
   const blob = new Blob([content], { type })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -39,7 +94,7 @@ function downloadText(filename, content, type = 'text/plain;charset=utf-8') {
   URL.revokeObjectURL(url)
 }
 
-function parseHeaderLine(line) {
+function parseHeaderLine(line: string): HeaderEntry {
   const raw = line
   const trimmed = line.trim()
 
@@ -99,12 +154,12 @@ function parseHeaderLine(line) {
   }
 }
 
-function parseLasHeaderToJson(header) {
-  if (!header) return { sections: [] }
+function parseLasHeaderToJson(header: string): HeaderJson {
+  if (!header) return { sections: [], sectionCount: 0 }
 
   const lines = header.split('\n')
-  const sections = []
-  let currentSection = null
+  const sections: HeaderSection[] = []
+  let currentSection: HeaderSection | null = null
 
   for (const line of lines) {
     const trimmed = line.trim()
@@ -145,11 +200,10 @@ function parseLasHeaderToJson(header) {
   }
 }
 
-function sanitizeHeaderJson(parsed) {
-  const filteredSections = (parsed.sections || []).filter((section) => {
+function sanitizeHeaderJson(parsed: HeaderJson): HeaderJson {
+  const filteredSections = (parsed.sections || []).filter((section: HeaderSection) => {
     const code = (section.sectionCode || '').toUpperCase()
 
-    // Manter apenas Well Information (~W)
     if (!code.startsWith('W')) return false
 
     return true
@@ -162,18 +216,20 @@ function sanitizeHeaderJson(parsed) {
   }
 }
 
-function getViewButtonClasses(active) {
+function getViewButtonClasses(active: boolean): string {
   return active
     ? 'bg-slate-900 text-white shadow-sm'
     : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
 }
 
-function StatCard({ icon: Icon, label, value, hint }) {
+function StatCard({ icon: Icon, label, value, hint }: StatCardProps) {
   return (
     <div className="rounded-3xl border border-white/70 bg-white/90 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.06)] backdrop-blur">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">{label}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+            {label}
+          </p>
           <p className="mt-2 text-2xl font-bold text-slate-900">{value}</p>
           {hint ? <p className="mt-1 text-sm text-slate-500">{hint}</p> : null}
         </div>
@@ -185,14 +241,14 @@ function StatCard({ icon: Icon, label, value, hint }) {
   )
 }
 
-function buildComparableMap(headerJson) {
-  const result = new Map()
+function buildComparableMap(headerJson: HeaderJson): Map<string, ComparableItem> {
+  const result = new Map<string, ComparableItem>()
 
-  ;(headerJson.sections || []).forEach((section) => {
+  ;(headerJson.sections || []).forEach((section: HeaderSection) => {
     const sectionName = section.sectionTitle || section.sectionName || 'Sem seção'
 
     ;(section.entries || [])
-      .filter((entry) => entry.type === 'entry')
+      .filter((entry: HeaderEntry): entry is Extract<HeaderEntry, { type: 'entry' }> => entry.type === 'entry')
       .forEach((entry) => {
         const mnemonic = entry.mnemonic || entry.raw || ''
         result.set(`${sectionName}::${mnemonic}`, {
@@ -209,43 +265,41 @@ function buildComparableMap(headerJson) {
   return result
 }
 
-function compareHeaders(firstHeaderJson, secondHeaderJson) {
+function compareHeaders(firstHeaderJson: HeaderJson, secondHeaderJson: HeaderJson): DifferenceItem[] {
   const firstMap = buildComparableMap(firstHeaderJson)
   const secondMap = buildComparableMap(secondHeaderJson)
   const allKeys = new Set([...firstMap.keys(), ...secondMap.keys()])
 
-  return Array.from(allKeys)
-    .map((key) => {
-      const first = firstMap.get(key)
-      const second = secondMap.get(key)
+  const differences: DifferenceItem[] = []
 
-      // Apenas diferenças de existência (presença/ausência)
-      if (!first && second) {
-        return {
-          sectionName: second.sectionName,
-          mnemonic: second.mnemonic,
-          firstValue: '-',
-          secondValue: second.display,
-        }
-      }
+  for (const key of allKeys) {
+    const first = firstMap.get(key)
+    const second = secondMap.get(key)
 
-      if (first && !second) {
-        return {
-          sectionName: first.sectionName,
-          mnemonic: first.mnemonic,
-          firstValue: first.display,
-          secondValue: '-',
-        }
-      }
+    if (!first && second) {
+      differences.push({
+        sectionName: second.sectionName,
+        mnemonic: second.mnemonic,
+        firstValue: '-',
+        secondValue: second.display,
+      })
+      continue
+    }
 
-      // Se ambos existem, ignorar mesmo que valores sejam diferentes
-      return null
-    })
-    .filter(Boolean)
-    .sort((a, b) => {
-      if (a.sectionName !== b.sectionName) return a.sectionName.localeCompare(b.sectionName)
-      return a.mnemonic.localeCompare(b.mnemonic)
-    })
+    if (first && !second) {
+      differences.push({
+        sectionName: first.sectionName,
+        mnemonic: first.mnemonic,
+        firstValue: first.display,
+        secondValue: '-',
+      })
+    }
+  }
+
+  return differences.sort((a, b) => {
+    if (a.sectionName !== b.sectionName) return a.sectionName.localeCompare(b.sectionName)
+    return a.mnemonic.localeCompare(b.mnemonic)
+  })
 }
 
 export default function LasHeaderApp() {
@@ -255,14 +309,17 @@ export default function LasHeaderApp() {
   const [compareRawContent, setCompareRawContent] = useState('')
   const [error, setError] = useState('')
   const [isDragging, setIsDragging] = useState(false)
-  const [viewMode, setViewMode] = useState('diff')
+  const [viewMode, setViewMode] = useState<'diff' | 'base-json' | 'compare-json'>('diff')
 
   const header = useMemo(() => extractLasHeader(rawContent), [rawContent])
   const compareHeader = useMemo(() => extractLasHeader(compareRawContent), [compareRawContent])
   const headerLines = useMemo(() => countHeaderLines(header), [header])
   const compareHeaderLines = useMemo(() => countHeaderLines(compareHeader), [compareHeader])
   const hasAsciiSection = useMemo(() => /\n\s*~a(scii)?\b/i.test(`\n${rawContent}`), [rawContent])
-  const compareHasAsciiSection = useMemo(() => /\n\s*~a(scii)?\b/i.test(`\n${compareRawContent}`), [compareRawContent])
+  const compareHasAsciiSection = useMemo(
+    () => /\n\s*~a(scii)?\b/i.test(`\n${compareRawContent}`),
+    [compareRawContent],
+  )
 
   const headerJson = useMemo(() => sanitizeHeaderJson(parseLasHeaderToJson(header)), [header])
   const compareHeaderJson = useMemo(
@@ -277,7 +334,7 @@ export default function LasHeaderApp() {
     [headerJson, compareHeaderJson],
   )
 
-  async function handleFile(file, target = 'primary') {
+  async function handleFile(file: File | undefined, target: 'primary' | 'compare' = 'primary') {
     setError('')
 
     if (target === 'primary') {
@@ -290,7 +347,8 @@ export default function LasHeaderApp() {
 
     if (!file) return
 
-    const isLasLike = file.name.toLowerCase().endsWith('.las') || file.type.startsWith('text/') || file.type === ''
+    const isLasLike =
+      file.name.toLowerCase().endsWith('.las') || file.type.startsWith('text/') || file.type === ''
 
     if (!isLasLike) {
       setError('Selecione um arquivo .las ou um arquivo de texto válido.')
@@ -317,17 +375,17 @@ export default function LasHeaderApp() {
     }
   }
 
-  function onInputChange(event) {
+  function onInputChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     handleFile(file, 'primary')
   }
 
-  function onCompareInputChange(event) {
+  function onCompareInputChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     handleFile(file, 'compare')
   }
 
-  function onDrop(event) {
+  function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
     setIsDragging(false)
     const file = event.dataTransfer.files?.[0]
@@ -338,30 +396,52 @@ export default function LasHeaderApp() {
     <div className="min-h-screen bg-[radial-gradient(circle_at_top,_#f8fafc_0%,_#eef2ff_35%,_#f8fafc_100%)] px-4 py-6 md:px-8 md:py-10">
       <div className="mx-auto max-w-7xl">
         <div className="mb-8 rounded-[32px] border border-white/70 bg-white/80 p-6 shadow-[0_20px_60px_rgba(15,23,42,0.08)] backdrop-blur md:p-8">
-          <div className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-4xl">
               <span className="inline-flex rounded-full bg-slate-900 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-white">
                 LAS Header Compare
               </span>
-              <h1 className="text-[#212121]! mt-4 text-3xl font-bold tracking-tight text-slate-900 md:text-5xl">
-                Comparar headers de arquivos LAS
+              <h1 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 md:text-5xl">
+                Compare dois headers LAS e veja só o que diverge
               </h1>
               <p className="mt-4 max-w-3xl text-sm leading-7 text-slate-600 md:text-base">
-                Envie um LAS base e um LAS de comparação. O app extrai o header até <span className="font-semibold text-slate-900">~Ascii</span>, remove Curve e Parameter Information e mostra apenas as linhas divergentes.
+                Envie um LAS base e um LAS de comparação. O app extrai o header até{' '}
+                <span className="font-semibold text-slate-900">~Ascii</span> e compara apenas o bloco
+                de <span className="font-semibold text-slate-900">Well Information</span>.
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-4">
-              <StatCard icon={FileText} label="Arquivo base" value={fileName ? '1' : '0'} hint={fileName || 'Nenhum carregado'} />
-              <StatCard icon={FileText} label="Comparação" value={compareFileName ? '1' : '0'} hint={compareFileName || 'Nenhum carregado'} />
-              <StatCard icon={Layers3} label="Divergências" value={differences.length} hint="Linhas diferentes" />
-              <StatCard icon={Binary} label="Linhas base" value={headerLines} hint={hasAsciiSection ? 'Até ~Ascii' : 'Sem ~Ascii'} />
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:min-w-[560px]">
+              <StatCard
+                icon={FileText}
+                label="Arquivo base"
+                value={fileName ? '1' : '0'}
+                hint={fileName || 'Nenhum carregado'}
+              />
+              <StatCard
+                icon={FileText}
+                label="Comparação"
+                value={compareFileName ? '1' : '0'}
+                hint={compareFileName || 'Nenhum carregado'}
+              />
+              <StatCard
+                icon={Layers3}
+                label="Divergências"
+                value={differences.length}
+                hint="Linhas ausentes"
+              />
+              <StatCard
+                icon={Binary}
+                label="Linhas base"
+                value={headerLines}
+                hint={hasAsciiSection ? 'Até ~Ascii' : 'Sem ~Ascii'}
+              />
             </div>
           </div>
         </div>
 
-        <div className="grid gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
-          <aside className="space-y-6 xl:sticky xl:top-6 xl:self-start">
+        <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+          <aside className="space-y-6 lg:sticky lg:top-6 lg:self-start">
             <div className="rounded-[32px] border border-white/70 bg-white/85 p-5 shadow-[0_20px_50px_rgba(15,23,42,0.08)] backdrop-blur">
               <div
                 onDragOver={(e) => {
@@ -385,7 +465,12 @@ export default function LasHeaderApp() {
                 </p>
                 <label className="mt-6 inline-flex cursor-pointer items-center justify-center rounded-2xl bg-slate-900 px-5 py-3 text-sm font-medium text-white transition hover:translate-y-[-1px] hover:opacity-95">
                   Selecionar LAS base
-                  <input type="file" accept=".las,.txt,text/plain" onChange={onInputChange} className="hidden" />
+                  <input
+                    type="file"
+                    accept=".las,.txt,text/plain"
+                    onChange={onInputChange}
+                    className="hidden"
+                  />
                 </label>
               </div>
 
@@ -399,32 +484,57 @@ export default function LasHeaderApp() {
                 </p>
                 <label className="mt-6 inline-flex cursor-pointer items-center justify-center rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm font-medium text-slate-900 transition hover:translate-y-[-1px] hover:bg-slate-50">
                   Selecionar LAS comparação
-                  <input type="file" accept=".las,.txt,text/plain" onChange={onCompareInputChange} className="hidden" />
+                  <input
+                    type="file"
+                    accept=".las,.txt,text/plain"
+                    onChange={onCompareInputChange}
+                    className="hidden"
+                  />
                 </label>
               </div>
 
               <div className="mt-5 space-y-3">
                 <div className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Arquivo base</p>
-                  <p className="mt-2 break-words text-sm font-semibold text-slate-900">{fileName || 'Nenhum arquivo carregado'}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                    Arquivo base
+                  </p>
+                  <p className="mt-2 break-words text-sm font-semibold text-slate-900">
+                    {fileName || 'Nenhum arquivo carregado'}
+                  </p>
                   <p className="mt-1 text-xs text-slate-500">{headerLines} linhas de header</p>
                 </div>
 
                 <div className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Arquivo comparação</p>
-                  <p className="mt-2 break-words text-sm font-semibold text-slate-900">{compareFileName || 'Nenhum arquivo carregado'}</p>
-                  <p className="mt-1 text-xs text-slate-500">{compareHeaderLines} linhas de header</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                    Arquivo comparação
+                  </p>
+                  <p className="mt-2 break-words text-sm font-semibold text-slate-900">
+                    {compareFileName || 'Nenhum arquivo carregado'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {compareHeaderLines} linhas de header
+                  </p>
                 </div>
 
                 <div className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Seção ~Ascii</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                    Seção ~Ascii
+                  </p>
                   <div className="mt-2 space-y-2 text-sm font-medium text-slate-800">
                     <div className="flex items-center gap-2">
-                      {hasAsciiSection ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <AlertCircle className="h-4 w-4 text-amber-600" />}
+                      {hasAsciiSection ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      ) : (
+                        <AlertCircle className="h-4 w-4 text-amber-600" />
+                      )}
                       Base: {hasAsciiSection ? 'encontrada' : 'não encontrada'}
                     </div>
                     <div className="flex items-center gap-2">
-                      {compareHasAsciiSection ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <AlertCircle className="h-4 w-4 text-amber-600" />}
+                      {compareHasAsciiSection ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      ) : (
+                        <AlertCircle className="h-4 w-4 text-amber-600" />
+                      )}
                       Comparação: {compareHasAsciiSection ? 'encontrada' : 'não encontrada'}
                     </div>
                   </div>
@@ -435,7 +545,13 @@ export default function LasHeaderApp() {
                 <button
                   type="button"
                   disabled={!header}
-                  onClick={() => downloadText(`${fileName.replace(/\.[^.]+$/, '') || 'base'}-header.json`, jsonText, 'application/json;charset=utf-8')}
+                  onClick={() =>
+                    downloadText(
+                      `${fileName.replace(/\.[^.]+$/, '') || 'base'}-header.json`,
+                      jsonText,
+                      'application/json;charset=utf-8',
+                    )
+                  }
                   className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-900 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <FileJson className="h-4 w-4" />
@@ -445,7 +561,13 @@ export default function LasHeaderApp() {
                 <button
                   type="button"
                   disabled={!compareHeader}
-                  onClick={() => downloadText(`${compareFileName.replace(/\.[^.]+$/, '') || 'compare'}-header.json`, compareJsonText, 'application/json;charset=utf-8')}
+                  onClick={() =>
+                    downloadText(
+                      `${compareFileName.replace(/\.[^.]+$/, '') || 'compare'}-header.json`,
+                      compareJsonText,
+                      'application/json;charset=utf-8',
+                    )
+                  }
                   className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-900 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <FileJson className="h-4 w-4" />
@@ -460,7 +582,10 @@ export default function LasHeaderApp() {
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <h2 className="text-xl font-semibold text-slate-900">Divergências de header</h2>
-                  <p className="mt-1 text-sm text-slate-500">O app retorna apenas as linhas do header que forem divergentes.</p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    O app retorna apenas as linhas de Well Information que existirem em um LAS e
+                    não no outro.
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap gap-2">
@@ -494,7 +619,9 @@ export default function LasHeaderApp() {
 
             <div className="p-5 md:p-6">
               {error ? (
-                <div className="rounded-3xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>
+                <div className="rounded-3xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                  {error}
+                </div>
               ) : !header || !compareHeader ? (
                 <div className="flex min-h-[520px] items-center justify-center rounded-[28px] border border-dashed border-slate-200 bg-[linear-gradient(180deg,#f8fafc_0%,#ffffff_100%)] p-8 text-center">
                   <div className="max-w-md">
@@ -503,7 +630,8 @@ export default function LasHeaderApp() {
                     </div>
                     <h3 className="text-lg font-semibold text-slate-900">Envie os dois arquivos</h3>
                     <p className="mt-2 text-sm leading-7 text-slate-500">
-                      Primeiro o LAS base, depois o LAS de comparação. O resultado mostrará somente as linhas divergentes do header.
+                      Primeiro o LAS base, depois o LAS de comparação. O resultado mostrará somente
+                      as linhas ausentes do header.
                     </p>
                   </div>
                 </div>
@@ -521,9 +649,12 @@ export default function LasHeaderApp() {
                     <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-[20px] bg-emerald-100 text-emerald-700">
                       <CheckCircle2 className="h-8 w-8" />
                     </div>
-                    <h3 className="text-lg font-semibold text-slate-900">Nenhuma divergência encontrada</h3>
+                    <h3 className="text-lg font-semibold text-slate-900">
+                      Nenhuma divergência encontrada
+                    </h3>
                     <p className="mt-2 text-sm leading-7 text-slate-500">
-                      Os dois headers estão equivalentes.
+                      Considerando o bloco de Well Information, os dois headers têm a mesma
+                      estrutura.
                     </p>
                   </div>
                 </div>
@@ -533,17 +664,38 @@ export default function LasHeaderApp() {
                     <table className="min-w-full border-collapse text-sm">
                       <thead>
                         <tr className="bg-slate-100 text-left">
-                          <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Linha</th>
-                          <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Base</th>
-                          <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Comparação</th>
+                          <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                            Seção
+                          </th>
+                          <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                            Linha
+                          </th>
+                          <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                            Base
+                          </th>
+                          <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                            Comparação
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
                         {differences.map((difference, index) => (
-                          <tr key={`${difference.sectionName}-${difference.mnemonic}-${index}`} className="border-t border-slate-200 align-top hover:bg-slate-50/70">
-                            <td className="px-4 py-3 font-semibold text-slate-700">{difference.mnemonic || '-'}</td>
-                            <td className="max-w-[360px] break-words px-4 py-3 text-slate-700">{difference.firstValue}</td>
-                            <td className="max-w-[360px] break-words px-4 py-3 text-slate-700">{difference.secondValue}</td>
+                          <tr
+                            key={`${difference.sectionName}-${difference.mnemonic}-${index}`}
+                            className="border-t border-slate-200 align-top hover:bg-slate-50/70"
+                          >
+                            <td className="px-4 py-3 font-medium text-slate-900">
+                              {difference.sectionName}
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-700">
+                              {difference.mnemonic || '-'}
+                            </td>
+                            <td className="max-w-[360px] break-words px-4 py-3 text-slate-700">
+                              {difference.firstValue}
+                            </td>
+                            <td className="max-w-[360px] break-words px-4 py-3 text-slate-700">
+                              {difference.secondValue}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
