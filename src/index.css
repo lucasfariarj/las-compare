@@ -1,6 +1,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "tailwindcss";
+@source "./";
 
 :root {
   --text: #6b6375;
@@ -96,9 +98,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+
 
 @media (prefers-color-scheme: dark) {
   :root {
